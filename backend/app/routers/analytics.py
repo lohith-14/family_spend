@@ -13,9 +13,11 @@ from app.middleware.auth import get_current_membership
 from app.models.family import FamilyMember
 from app.schemas.budget_analytics import (
     CategorySummaryItem,
+    DailyAnalyticsOut,
     MemberSummaryItem,
     MonthlyAnalyticsOut,
     MonthlyTrendPoint,
+    WeeklyAnalyticsOut,
 )
 from app.services import analytics_service, dashboard_service
 from app.utils.datetime_utils import month_date_range, shift_months, utcnow
@@ -139,4 +141,30 @@ async def spending_trends(
 ) -> list[MonthlyTrendPoint]:
     return analytics_service.get_monthly_trends(
         db, membership.family_id, months=months, end_year=end_year, end_month=end_month
+    )
+
+
+@router.get("/daily", response_model=DailyAnalyticsOut)
+async def daily_analytics(
+    year: int | None = Query(default=None, ge=2000, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
+    membership: FamilyMember = Depends(get_current_membership),
+    db: Session = Depends(get_db),
+) -> DailyAnalyticsOut:
+    today = utcnow().date()
+    return analytics_service.get_daily_analytics(
+        db, membership.family_id, year or today.year, month or today.month
+    )
+
+
+@router.get("/weekly", response_model=WeeklyAnalyticsOut)
+async def weekly_analytics(
+    year: int | None = Query(default=None, ge=2000, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
+    membership: FamilyMember = Depends(get_current_membership),
+    db: Session = Depends(get_db),
+) -> WeeklyAnalyticsOut:
+    today = utcnow().date()
+    return analytics_service.get_weekly_analytics(
+        db, membership.family_id, year or today.year, month or today.month
     )

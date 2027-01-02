@@ -97,6 +97,45 @@ class MonthlyTrendPoint(BaseModel):
     transaction_count: int
 
 
+class DailySpendingPoint(BaseModel):
+    day: int
+    date: date
+    label: str
+    total_expenses: float
+    transaction_count: int
+
+
+class DailyAnalyticsOut(BaseModel):
+    year: int
+    month: int
+    days_in_month: int
+    total_expenses: float
+    transaction_count: int
+    daily_average: float
+    highest_day: DailySpendingPoint | None = None
+    days: list[DailySpendingPoint]
+
+
+class WeeklySpendingPoint(BaseModel):
+    week_number: int
+    label: str
+    start_date: date
+    end_date: date
+    total_expenses: float
+    transaction_count: int
+    percentage: float
+
+
+class WeeklyAnalyticsOut(BaseModel):
+    year: int
+    month: int
+    total_expenses: float
+    transaction_count: int
+    weekly_average: float
+    highest_week: WeeklySpendingPoint | None = None
+    weeks: list[WeeklySpendingPoint]
+
+
 class MonthlyAnalyticsOut(BaseModel):
     start_date: date
     end_date: date

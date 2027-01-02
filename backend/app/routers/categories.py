@@ -28,12 +28,12 @@ async def list_categories(
 @router.post("", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 async def create_category(
     payload: CategoryCreateRequest,
-    admin_membership: FamilyMember = Depends(require_family_admin),
+    membership: FamilyMember = Depends(get_current_membership),
     db: Session = Depends(get_db),
 ) -> CategoryOut:
-    category = category_service.create_custom_category(db, admin_membership.family_id, payload)
+    category = category_service.create_custom_category(db, membership.family_id, payload)
     await ws_manager.broadcast_to_family(
-        family_id=admin_membership.family_id,
+        family_id=membership.family_id,
         event=EVENT_CATEGORY_CREATED,
         data={
             "category_id": category.id,

@@ -20,27 +20,35 @@ def test_default_and_custom_categories(client: TestClient):
     cats = client.get("/api/categories", headers=auth_headers(admin_auth["access_token"]))
     assert cats.status_code == 200
     names = [c["category_name"] for c in cats.json()]
-    assert len(names) == 12
-    assert "Groceries" in names
-    assert "Internet & Mobile" in names
-    assert "Others" in names
+    assert names == [
+        "Groceries",
+        "Vegetables & Fruits",
+        "Meat & Eggs",
+        "Medical",
+        "Shopping",
+        "Phone & Wi-Fi",
+        "Utilities (Power & Gas)",
+        "Travel & Fuel",
+        "Rent",
+        "Entertainment",
+        "Others",
+    ]
 
-    # Member cannot create custom category
+    # Member CAN create custom category
     mem_create = client.post(
         "/api/categories",
         json={"category_name": "Pets", "icon": "pets"},
         headers=auth_headers(member_auth["access_token"]),
     )
-    assert mem_create.status_code == 403
+    assert mem_create.status_code == 201
+    custom_id = mem_create.json()["id"]
 
-    # Admin creates custom category
-    created = client.post(
-        "/api/categories",
-        json={"category_name": "Pets", "icon": "pets"},
-        headers=auth_headers(admin_auth["access_token"]),
+    # Member cannot delete custom category (admin-only)
+    mem_delete = client.delete(
+        f"/api/categories/{custom_id}",
+        headers=auth_headers(member_auth["access_token"]),
     )
-    assert created.status_code == 201
-    custom_id = created.json()["id"]
+    assert mem_delete.status_code == 403
 
     # Duplicate rejected (case-insensitive)
     dup = client.post(
@@ -50,7 +58,7 @@ def test_default_and_custom_categories(client: TestClient):
     )
     assert dup.status_code == 409
 
-    # Delete unused custom category works
+    # Admin deletes unused custom category
     deleted = client.delete(
         f"/api/categories/{custom_id}",
         headers=auth_headers(admin_auth["access_token"]),
@@ -65,7 +73,7 @@ def test_expense_crud_permissions_and_soft_delete(client: TestClient):
 
     cats = client.get("/api/categories", headers=auth_headers(admin_auth["access_token"])).json()
     groceries_id = next(c["id"] for c in cats if c["category_name"] == "Groceries")
-    food_id = next(c["id"] for c in cats if c["category_name"] == "Food & Dining")
+    veg_id = next(c["id"] for c in cats if c["category_name"] == "Vegetables & Fruits")
 
     # Reject attempting to inject family_id in body
     tamper = client.post(
@@ -116,14 +124,14 @@ def test_expense_crud_permissions_and_soft_delete(client: TestClient):
     # Admin CAN edit Mother's expense, retaining original creator!
     edited = client.put(
         f"/api/expenses/{exp_id}",
-        json={"amount": 1400.25, "category_id": food_id, "description": "Groceries & snacks"},
+        json={"amount": 1400.25, "category_id": veg_id, "description": "Groceries & snacks"},
         headers=auth_headers(admin_auth["access_token"]),
     )
     assert edited.status_code == 200
     assert edited.json()["amount"] == 1400.25
     assert edited.json()["added_by_name"] == "Mother"
     assert edited.json()["user_id"] == member1_auth["user"]["id"]
-    assert edited.json()["category_name"] == "Food & Dining"
+    assert edited.json()["category_name"] == "Vegetables & Fruits"
 
     # Admin soft-deletes expense
     del_resp = client.delete(
@@ -152,12 +160,12 @@ def test_expense_filtering_search_sort_and_pagination(client: TestClient):
     member_auth, _ = join_family_member(client, family["invite_code"], "Mother", "mom@example.com")
     cats = client.get("/api/categories", headers=auth_headers(admin_auth["access_token"])).json()
     groc_id = next(c["id"] for c in cats if c["category_name"] == "Groceries")
-    elec_id = next(c["id"] for c in cats if c["category_name"] == "Electricity")
+    util_id = next(c["id"] for c in cats if c["category_name"] == "Utilities (Power & Gas)")
 
     today = date.today()
     items = [
         (admin_auth, 500, groc_id, "Rice bag", today - timedelta(days=2)),
-        (member_auth, 2000, elec_id, "Monthly power bill", today - timedelta(days=1)),
+        (member_auth, 2000, util_id, "Monthly power bill", today - timedelta(days=1)),
         (admin_auth, 350, groc_id, "Organic milk", today),
         (member_auth, 1200, groc_id, "Fruit basket", today),
     ]

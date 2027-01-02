@@ -111,7 +111,7 @@ def test_dashboard_and_analytics_calculations(client: TestClient):
     member_auth, _ = join_family_member(client, family["invite_code"], "Mother", "mom@example.com")
     cats = client.get("/api/categories", headers=auth_headers(admin_auth["access_token"])).json()
     groc_id = next(c["id"] for c in cats if c["category_name"] == "Groceries")
-    edu_id = next(c["id"] for c in cats if c["category_name"] == "Education")
+    med_id = next(c["id"] for c in cats if c["category_name"] == "Medical")
 
     # Seed previous month & current month (exact reproducible numbers)
     client.post(
@@ -122,7 +122,7 @@ def test_dashboard_and_analytics_calculations(client: TestClient):
     expenses = [
         (admin_auth, 10000, groc_id, "Nov groceries", "2026-11-10"),
         (admin_auth, 8000, groc_id, "Dec groceries", "2026-12-05"),
-        (member_auth, 5000, edu_id, "School fees", "2026-12-06"),
+        (member_auth, 5000, med_id, "Clinic checkup", "2026-12-06"),
         (admin_auth, 2000, groc_id, "Monthly ration", "2026-12-12"),
     ]
     for auth, amt, cid, desc, d_str in expenses:
@@ -154,7 +154,7 @@ def test_dashboard_and_analytics_calculations(client: TestClient):
     ).json()
     assert cat_sum[0]["category_name"] == "Groceries"
     assert cat_sum[0]["total_amount"] == 10000.0
-    assert cat_sum[1]["category_name"] == "Education"
+    assert cat_sum[1]["category_name"] == "Medical"
     assert cat_sum[1]["total_amount"] == 5000.0
 
     # Member summary
@@ -198,3 +198,51 @@ def test_dashboard_and_analytics_calculations(client: TestClient):
     ).json()
     assert custom["total_expenses"] == 13000.0
     assert custom["transaction_count"] == 2
+
+
+def test_daily_and_weekly_analytics(client: TestClient):
+    admin_auth, family = create_family_with_admin(client)
+    cats = client.get("/api/categories", headers=auth_headers(admin_auth["access_token"])).json()
+    groc_id = cats[0]["id"]
+
+    # Add expenses across weeks 1, 2, and 5 of Jan 2027 (31 days -> 5 weeks)
+    entries = [
+        (500, "2027-01-02"),
+        (1000, "2027-01-02"),
+        (2000, "2027-01-10"),
+        (750, "2027-01-30"),
+    ]
+    for amt, d_str in entries:
+        resp = client.post(
+            "/api/expenses",
+            json={"amount": amt, "category_id": groc_id, "expense_date": d_str},
+            headers=auth_headers(admin_auth["access_token"]),
+        )
+        assert resp.status_code == 201
+
+    daily = client.get(
+        "/api/analytics/daily?year=2027&month=1",
+        headers=auth_headers(admin_auth["access_token"]),
+    )
+    assert daily.status_code == 200
+    d_body = daily.json()
+    assert d_body["days_in_month"] == 31
+    assert len(d_body["days"]) == 31
+    assert d_body["total_expenses"] == 4250.0
+    assert d_body["transaction_count"] == 4
+    assert d_body["days"][1]["day"] == 2 and d_body["days"][1]["total_expenses"] == 1500.0
+    assert d_body["days"][1]["transaction_count"] == 2
+    assert d_body["highest_day"]["day"] == 10 and d_body["highest_day"]["total_expenses"] == 2000.0
+
+    weekly = client.get(
+        "/api/analytics/weekly?year=2027&month=1",
+        headers=auth_headers(admin_auth["access_token"]),
+    )
+    assert weekly.status_code == 200
+    w_body = weekly.json()
+    assert len(w_body["weeks"]) == 5
+    assert w_body["total_expenses"] == 4250.0
+    assert w_body["weeks"][0]["total_expenses"] == 1500.0
+    assert w_body["weeks"][1]["total_expenses"] == 2000.0
+    assert w_body["weeks"][4]["total_expenses"] == 750.0
+    assert w_body["highest_week"]["week_number"] == 2

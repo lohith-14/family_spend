@@ -12,16 +12,15 @@ VALID_ROLES = frozenset({ROLE_ADMIN, ROLE_MEMBER})
 # Default expense categories seeded into categories table (family_id=NULL)
 DEFAULT_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("Groceries", "shopping_basket"),
-    ("Food & Dining", "restaurant"),
-    ("Transportation", "directions_car"),
-    ("Electricity", "bolt"),
-    ("Water", "water_drop"),
-    ("Internet & Mobile", "wifi"),
-    ("Healthcare", "medical_services"),
-    ("Education", "school"),
+    ("Vegetables & Fruits", "eco"),
+    ("Meat & Eggs", "set_meal"),
+    ("Medical", "medical_services"),
     ("Shopping", "shopping_bag"),
-    ("Entertainment", "movie"),
+    ("Phone & Wi-Fi", "wifi"),
+    ("Utilities (Power & Gas)", "bolt"),
+    ("Travel & Fuel", "local_gas_station"),
     ("Rent", "home"),
+    ("Entertainment", "movie"),
     ("Others", "more_horiz"),
 )
 

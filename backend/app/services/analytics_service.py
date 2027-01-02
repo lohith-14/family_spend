@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 from datetime import date
 from decimal import Decimal
 
@@ -10,7 +11,14 @@ from sqlalchemy.orm import Session
 
 from app.models.budget import MonthlyBudget
 from app.models.expense import Expense
-from app.schemas.budget_analytics import MonthlyAnalyticsOut, MonthlyTrendPoint
+from app.schemas.budget_analytics import (
+    DailyAnalyticsOut,
+    DailySpendingPoint,
+    MonthlyAnalyticsOut,
+    MonthlyTrendPoint,
+    WeeklyAnalyticsOut,
+    WeeklySpendingPoint,
+)
 from app.services.budget_service import classify_budget_status
 from app.services.dashboard_service import get_category_breakdown, get_member_breakdown
 from app.utils.datetime_utils import (
@@ -186,3 +194,129 @@ def get_monthly_trends(
             )
         )
     return trend_points
+
+
+def get_daily_analytics(
+    db: Session,
+    family_id: int,
+    year: int,
+    month: int,
+) -> DailyAnalyticsOut:
+    start_date, end_date = month_date_range(year, month)
+    days_in_month = calendar.monthrange(year, month)[1]
+
+    rows = db.execute(
+        select(
+            Expense.expense_date,
+            func.coalesce(func.sum(Expense.amount), 0).label("total"),
+            func.count(Expense.id).label("cnt"),
+        )
+        .where(
+            Expense.family_id == family_id,
+            Expense.is_deleted.is_(False),
+            Expense.expense_date >= start_date,
+            Expense.expense_date <= end_date,
+        )
+        .group_by(Expense.expense_date)
+    ).all()
+
+    day_map: dict[int, tuple[Decimal, int]] = {
+        exp_date.day: (quantize_money(total or 0), int(cnt or 0))
+        for exp_date, total, cnt in rows
+    }
+
+    points: list[DailySpendingPoint] = []
+    grand_total = Decimal("0.00")
+    total_tx = 0
+    highest_day: DailySpendingPoint | None = None
+
+    for day_num in range(1, days_in_month + 1):
+        d = date(year, month, day_num)
+        amt_dec, cnt = day_map.get(day_num, (Decimal("0.00"), 0))
+        grand_total += amt_dec
+        total_tx += cnt
+        point = DailySpendingPoint(
+            day=day_num,
+            date=d,
+            label=d.strftime("%d %b (%a)"),
+            total_expenses=float(amt_dec),
+            transaction_count=cnt,
+        )
+        points.append(point)
+        if amt_dec > Decimal("0.00") and (
+            highest_day is None or point.total_expenses > highest_day.total_expenses
+        ):
+            highest_day = point
+
+    daily_avg = quantize_money(grand_total / Decimal(days_in_month))
+    return DailyAnalyticsOut(
+        year=year,
+        month=month,
+        days_in_month=days_in_month,
+        total_expenses=float(quantize_money(grand_total)),
+        transaction_count=total_tx,
+        daily_average=float(daily_avg),
+        highest_day=highest_day,
+        days=points,
+    )
+
+
+def get_weekly_analytics(
+    db: Session,
+    family_id: int,
+    year: int,
+    month: int,
+) -> WeeklyAnalyticsOut:
+    daily = get_daily_analytics(db, family_id, year, month)
+    month_abbr = date(year, month, 1).strftime("%b")
+    days_in_month = daily.days_in_month
+    grand_total = quantize_money(daily.total_expenses)
+
+    # Intuitive calendar-week buckets: 1-7, 8-14, 15-21, 22-28, 29-end
+    week_ranges: list[tuple[int, int]] = []
+    start = 1
+    while start <= days_in_month:
+        end = min(start + 6, days_in_month)
+        week_ranges.append((start, end))
+        start = end + 1
+
+    weeks: list[WeeklySpendingPoint] = []
+    highest_week: WeeklySpendingPoint | None = None
+    for idx, (s_day, e_day) in enumerate(week_ranges, start=1):
+        slice_points = daily.days[s_day - 1 : e_day]
+        wk_total = sum((quantize_money(p.total_expenses) for p in slice_points), Decimal("0.00"))
+        wk_tx = sum(p.transaction_count for p in slice_points)
+        pct = (
+            quantize_money((wk_total / grand_total) * Decimal("100"))
+            if grand_total > Decimal("0.00")
+            else Decimal("0.00")
+        )
+        point = WeeklySpendingPoint(
+            week_number=idx,
+            label=f"Week {idx} ({s_day}–{e_day} {month_abbr})",
+            start_date=date(year, month, s_day),
+            end_date=date(year, month, e_day),
+            total_expenses=float(wk_total),
+            transaction_count=wk_tx,
+            percentage=float(pct),
+        )
+        weeks.append(point)
+        if wk_total > Decimal("0.00") and (
+            highest_week is None or point.total_expenses > highest_week.total_expenses
+        ):
+            highest_week = point
+
+    weekly_avg = (
+        quantize_money(grand_total / Decimal(len(weeks)))
+        if weeks
+        else Decimal("0.00")
+    )
+    return WeeklyAnalyticsOut(
+        year=year,
+        month=month,
+        total_expenses=float(grand_total),
+        transaction_count=daily.transaction_count,
+        weekly_average=float(weekly_avg),
+        highest_week=highest_week,
+        weeks=weeks,
+    )

@@ -38,13 +38,25 @@ def seed_default_categories(db: Session) -> int:
 
 
 def list_categories(db: Session, family_id: int) -> list[CategoryOut]:
-    """Return global default categories plus custom categories for the family."""
+    """Return global default categories in curated order, then custom categories."""
     categories = db.scalars(
         select(Category)
         .where(or_(Category.family_id.is_(None), Category.family_id == family_id))
         .order_by(Category.is_default.desc(), Category.id.asc())
     ).all()
-    return [CategoryOut.model_validate(cat) for cat in categories]
+    order_index = {name.lower(): idx for idx, (name, _icon) in enumerate(DEFAULT_CATEGORIES)}
+
+    def _sort_key(cat: Category) -> tuple[int, int, str]:
+        if cat.is_default:
+            idx = order_index.get(cat.category_name.lower(), len(order_index))
+            return (0, idx, cat.category_name.lower())
+        if cat.family_id is None:
+            # Legacy default retained solely because existing expenses reference it
+            return (2, 0, cat.category_name.lower())
+        return (1, 0, cat.category_name.lower())
+
+    sorted_categories = sorted(categories, key=_sort_key)
+    return [CategoryOut.model_validate(cat) for cat in sorted_categories]
 
 
 def get_accessible_category(db: Session, family_id: int, category_id: int) -> Category:
